@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WebRtcRealtimeTransport } from "../src/transport/webRtcRealtimeTransport";
+import { buildRealtimeSessionPayload } from "../src/internal/session";
 
 class MockDataChannel extends EventTarget {
   public readyState: RTCDataChannelState = "connecting";
@@ -161,6 +162,110 @@ describe("WebRtcRealtimeTransport", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  describe.each(["input", "output"] as const)("%s audio format", (side) => {
+    it("rejects a misspelled format from JSON on session updates", async () => {
+      const { onError, peerConnections, transport } = setupTransportTest();
+      const peer = await connectAndOpen(transport, peerConnections, onError);
+      const audio = { [side]: JSON.parse('{"format":"pcn16"}') };
+      try {
+        peer.dataChannel.send.mockClear();
+        expect(() => transport.updateSession({ ...baseSession("vad"), audio })).toThrow(/pcn16/);
+        expect(peer.dataChannel.send).not.toHaveBeenCalled();
+        transport.startCapture();
+        expect(peer.dataChannel.send).toHaveBeenCalledWith(
+          JSON.stringify({ type: "input_audio_buffer.clear" }),
+        );
+      } finally {
+        transport.disconnect();
+      }
+    });
+
+    it.each([
+      ["pcm16", { type: "audio/pcm", rate: 24000 }],
+      ["g711_ulaw", { type: "audio/pcmu" }],
+      ["g711_alaw", { type: "audio/pcma" }],
+    ] as const)("serializes %s for session creation and updates", async (format, expected) => {
+      const { fetchMock, onError, peerConnections, transport } = setupTransportTest();
+      const session = { ...baseSession(), audio: { [side]: { format } } };
+      const originalSession = JSON.stringify(session);
+      const connectPromise = transport.connect({
+        auth: { type: "session_endpoint", sessionEndpoint: "/session" },
+        session,
+        audioPlaybackEnabled: false,
+        onServerEvent: vi.fn(),
+        onError: onError as (error: Error) => void,
+      });
+      const peerConnection = getPeerConnection(peerConnections);
+      peerConnection.dataChannel.open();
+
+      try {
+        await connectPromise;
+        const [, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+        const body = requestInit.body as FormData;
+        const createdSession = JSON.parse(body.get("session") as string);
+        expect(createdSession.audio[side].format).toEqual(expected);
+
+        const initialUpdate = JSON.parse(peerConnection.dataChannel.send.mock.calls[0]![0]);
+        expect(initialUpdate.type).toBe("session.update");
+        expect(initialUpdate.session.audio[side].format).toEqual(expected);
+
+        peerConnection.dataChannel.send.mockClear();
+        transport.updateSession(session);
+        const laterUpdate = JSON.parse(peerConnection.dataChannel.send.mock.calls[0]![0]);
+        expect(laterUpdate.type).toBe("session.update");
+        expect(laterUpdate.session.audio[side].format).toEqual(expected);
+        expect(JSON.stringify(session)).toBe(originalSession);
+        expect(onError).not.toHaveBeenCalled();
+      } finally {
+        transport.disconnect();
+      }
+    });
+  });
+
+  it("leaves omitted formats and other audio settings unchanged", () => {
+    const payload = buildRealtimeSessionPayload({
+      ...baseSession(),
+      audio: {
+        input: { noiseReduction: { type: "near_field" }, transcription: { language: "en" } },
+        output: { voice: "marin", speed: 1.1 },
+      },
+    });
+
+    expect(payload.audio).toEqual({
+      input: {
+        noise_reduction: { type: "near_field" },
+        transcription: { language: "en" },
+        turn_detection: null,
+      },
+      output: { voice: "marin", speed: 1.1 },
+    });
+  });
+
+  it("keeps raw audio overrides authoritative", () => {
+    const audio = { output: { format: { type: "audio/pcmu" } } };
+    const payload = buildRealtimeSessionPayload({
+      ...baseSession(),
+      audio: { input: JSON.parse('{"format":"pcn16"}'), output: { format: "g711_alaw" } },
+      raw: { audio },
+    });
+
+    expect(payload.audio).toEqual(audio);
+  });
+
+  it("rejects a misspelled audio format before posting a session to the endpoint", async () => {
+    const { fetchMock, onError, peerConnections, transport } = setupTransportTest();
+    const connecting = transport.connect({
+      auth: { type: "session_endpoint", sessionEndpoint: "/session" },
+      session: { ...baseSession(), audio: { input: JSON.parse('{"format":"pcn16"}') } },
+      audioPlaybackEnabled: false,
+      onServerEvent: vi.fn(),
+      onError: onError as (error: Error) => void,
+    });
+    getPeerConnection(peerConnections).dataChannel.open();
+    await expect(connecting).rejects.toThrow(/pcn16/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("cleans up RTC resources when connect fails after media capture", async () => {
