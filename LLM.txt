@@ -313,6 +313,7 @@ Gotchas
 - A fresh `connect()` resets transcript and tool-call history.
 - In `tool-only` mode, the model can still fail to choose a tool. Treat that as no action, not success.
 - Tool outputs are serialized before being sent back to Realtime, so avoid `BigInt`, circular objects, or other non-serializable values.
+- A tool that returns nothing sends `"null"` as its output.
 - When `snapToCorners` is enabled, the floating widget renders through a portal to `document.body`.
 - Widget position and corner state can persist in local storage. If you mount multiple widgets, give them unique `widgetId` values.
 - Keep app validation, submission rules, and confirmation of success in the app, not in the model.

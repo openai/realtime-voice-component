@@ -442,6 +442,24 @@ describe("WebRtcRealtimeTransport", () => {
     );
   });
 
+  it("sends a string output for tool results that have no value", async () => {
+    const { onError, peerConnections, transport } = setupTransportTest();
+    const peerConnection = await connectAndOpen(transport, peerConnections, onError);
+
+    transport.sendFunctionResult("call_void", undefined);
+
+    expect(peerConnection.dataChannel.send).toHaveBeenCalledWith(
+      JSON.stringify({
+        type: "conversation.item.create",
+        item: {
+          type: "function_call_output",
+          call_id: "call_void",
+          output: "null",
+        },
+      }),
+    );
+  });
+
   it("posts SDP and serialized session payload to a session endpoint", async () => {
     const { fetchMock, onError, peerConnections, transport } = setupTransportTest();
 

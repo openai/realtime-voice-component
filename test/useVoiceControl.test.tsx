@@ -319,6 +319,47 @@ describe("useVoiceControl", () => {
     expect(record?.durationMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("sends a string function output when a tool returns nothing", async () => {
+    const transport = new MockRealtimeTransport();
+    const execute = vi.fn(() => {});
+    const tool = defineVoiceTool({
+      name: "clear_name",
+      description: "Clear the name.",
+      parameters: z.object({}),
+      execute,
+    });
+
+    render(<HookHarness transport={transport} tools={[tool]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "connect" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("connected")).toHaveTextContent("true");
+    });
+
+    emitFunctionCallResponse(transport, {
+      callId: "call-void",
+      name: "clear_name",
+      argumentsJson: "{}",
+      responseId: "resp-void",
+    });
+
+    await waitFor(() => {
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    await waitFor(() => {
+      expect(transport.sentClientEvents).toContainEqual({
+        type: "conversation.item.create",
+        item: {
+          type: "function_call_output",
+          call_id: "call-void",
+          output: "null",
+        },
+      });
+    });
+  });
+
   it("passes sessionEndpoint auth through to the transport", async () => {
     const transport = new MockRealtimeTransport();
     const controller = createVoiceControlController({

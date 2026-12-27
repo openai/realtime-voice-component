@@ -46,7 +46,8 @@ export class MockRealtimeTransport implements RealtimeTransport {
       item: {
         type: "function_call_output",
         call_id: callId,
-        output: JSON.stringify(output),
+        // JSON.stringify(undefined) is undefined, which would drop `output`.
+        output: JSON.stringify(output) ?? "null",
       },
     });
   }
